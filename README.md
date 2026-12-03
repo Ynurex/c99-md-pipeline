@@ -26,7 +26,7 @@ test/               plantillas: samples_template.csv y config_run.template.yaml
 
 ```bash
 # 1. Clonar
-git clone <URL-del-repo> && cd <repo>
+git clone https://github.com/Ynurex/c99-md-pipeline.git && cd c99-md-pipeline
 
 # 2. Entorno (ver "Requisitos" para GBSA)
 mamba env create -f envs/analysis.yml
