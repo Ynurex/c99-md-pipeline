@@ -1,0 +1,16 @@
+system,replica,path,ligand
+C99_apo,1,/ruta/C99_apo/rep1/gromacs,
+C99_apo,2,/ruta/C99_apo/rep2/gromacs,
+C99_apo,3,/ruta/C99_apo/rep3/gromacs,
+C99_VP1,1,/ruta/C99_VP1/rep1/gromacs,VP
+C99_VP1,2,/ruta/C99_VP1/rep2/gromacs,VP
+C99_VP1,3,/ruta/C99_VP1/rep3/gromacs,VP
+C99_VPn,1,/ruta/C99_VPn/rep1/gromacs,VP
+C99_VPn,2,/ruta/C99_VPn/rep2/gromacs,VP
+C99_VPn,3,/ruta/C99_VPn/rep3/gromacs,VP
+C99_VPiso,1,/ruta/C99_VPiso/rep1/gromacs,VPI
+C99_VPiso,2,/ruta/C99_VPiso/rep2/gromacs,VPI
+C99_VPiso,3,/ruta/C99_VPiso/rep3/gromacs,VPI
+C99_CHL,1,/ruta/C99_CHL/rep1/gromacs,CHL1
+C99_CHL,2,/ruta/C99_CHL/rep2/gromacs,CHL1
+C99_CHL,3,/ruta/C99_CHL/rep3/gromacs,CHL1

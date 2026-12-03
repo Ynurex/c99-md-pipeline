@@ -1,0 +1,71 @@
+# ---------------------------------------------------------------------------
+# Parámetros del pipeline de análisis de MD de C99 en membrana.
+# Todos los tiempos en ns y todas las distancias en nm, salvo que se indique.
+# ---------------------------------------------------------------------------
+
+samples: samples.csv        # una fila por réplica (ver README)
+outdir: results              # aquí se escribe todo (results/{system}/rep{rep}/...)
+
+# --- GROMACS --------------------------------------------------------------
+gmx: gmx                     # o gmx_mpi
+gmx_prefix: ""               # se ejecuta antes de cada regla, p. ej. "module load gromacs/2024.4 &&"
+
+# --- Qué análisis correr --------------------------------------------------
+# "all" o una lista: [kink_tilt, helicity, rmsf, contacts, insertion, gbsa, confmap]
+#   - rmsf incluye el cluster (estructura representativa).
+#   - contacts y gbsa solo corren en sistemas con ligando (columna ligand en samples.csv).
+#   - confmap solo corre si confmap.enabled es true.
+#   - gbsa necesita gmx_MMPBSA (envs/gmx_mmpbsa.yml) y es la regla más cara.
+analyses: all
+
+# --- Tiempos ---------------------------------------------------------------
+equil_ns: 100                # se descartan los primeros 100 ns para promedios, cluster y RMSF
+n_segments: 10               # número de step7_N.xtc por réplica (se verifica)
+segment_ns: 50               # duración esperada de cada segmento (solo para verificar)
+keep_trajectories: true      # false = borra nowat/dry/prot_eq.xtc al terminar (temp())
+
+# --- Numeración y hélice TM ------------------------------------------------
+# Numeración de los residuos de la proteína en todos los CSV (y en kink_resid_range):
+#   gro -> la del .gro de CHARMM-GUI de cada réplica (step7_1.gro o step5_input.gro):
+#          primer resid del .gro, +1, +2, ... en orden de topología. prep verifica que
+#          coincida residuo a residuo con el .gro.
+#   un número -> se numera desde ese número.
+# Se puede fijar por réplica con las columnas opcionales first_resid o gro de samples.csv.
+protein_first_resid: gro
+kink_resid_range: "17-41"    # hélice analizada por c99-kink-inclinacion.py (numeración de arriba)
+kink_resid: 25               # residuo(s) bisagra; varios: "21,25"
+
+# --- Cortes ----------------------------------------------------------------
+contact_cutoff_nm: 0.6       # contactos proteína-ligando (distancia mínima entre átomos)
+water_cutoff_nm: 0.35        # aguas (oxígeno) alrededor de cada residuo
+cluster_cutoff_nm: 0.2       # gmx cluster -method gromos (RMSD de backbone)
+cluster_dt_ps: 100           # gmx cluster -dt
+stride: 1                    # paso entre frames para los análisis caros (aguas, contactos)
+
+# --- Nombres de residuos ---------------------------------------------------
+membrane_resname: POPC
+solvent_resnames: [TIP3, SOD, CLA, POT]
+water_oxygen_sel: "resname TIP3 and name OH2"   # selección MDAnalysis de los oxígenos del agua
+dssp_engine: gmx             # gmx (gmx dssp, GROMACS >= 2023) o mdanalysis (MDAnalysis.analysis.dssp)
+
+# --- GBSA (gmx_MMPBSA) -----------------------------------------------------
+gbsa_last_ns: 50             # se usan los últimos 50 ns
+gbsa_stride: 10              # 1 de cada N frames de esa ventana
+salt_M: 0.15                 # saltcon (M) en &gb
+temperature_K: 310.15        # temperature (K) en &general
+# El resto (igb, radios...): los por defecto de `gmx_MMPBSA --create_input gb decomp`;
+# los valores usados quedan en results/.../gbsa/mmpbsa.in
+gbsa_membrane: true          # true: receptor = proteína + POPC explícitos; false: solo proteína (ver README)
+gbsa_ligand_copy: most_contacts   # con varias copias: most_contacts (la de más contactos) o un número de copia (1, 2, ...)
+gmx_mmpbsa: /home/gpu-simq/miniforge3/envs/gmx_mmpbsa/bin/gmx_MMPBSA   # ejecutable (o gmx_MMPBSA si está en el PATH)
+
+# --- Mapa conformacional (en diseño; ver README) ----------------------------
+confmap:
+  enabled: true
+  phi_region: "1-12"             # rango de residuos de la región "phi", p. ej. "1-12"
+  psi_region: "13-24"             # rango de residuos de la región "psi", p. ej. "13-24"
+  # Opcional: ángulo como pseudo-diedro entre los COM de 4 selecciones MDAnalysis
+  # (dentro de la proteína y en su numeración). Si se deja vacío, el ángulo es el del eje
+  # de la región respecto a la normal de la membrana.
+  phi_dihedral: []           # p. ej. ["resid 1-3", "resid 4-6", "resid 7-9", "resid 10-12"]
+  psi_dihedral: []

@@ -1,0 +1,21 @@
+# Datos de prueba: solo se versionan las plantillas
+/test/*
+!/test/samples_template.csv
+!/test/config_run.template.yaml
+
+# Salidas y estado de Snakemake
+/results/
+/logs/
+/.snakemake/
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Trayectorias y binarios de MD (por si acaso)
+*.xtc
+*.trr
+*.tpr
+*.edr
+*.cpt

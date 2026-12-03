@@ -1,0 +1,28 @@
+# Plantilla de overrides para una corrida concreta. Copia este archivo (p. ej. a
+# test/config_run.yaml), ajústalo y úsalo encima de config.yaml:
+#
+#   snakemake --profile profiles/local --configfile test/config_run.yaml
+#
+# Solo hace falta poner las claves que cambian respecto a config.yaml.
+
+samples: test/samples_run.csv   # CSV con las réplicas (ver test/samples_template.csv)
+outdir: results                 # carpeta de salida
+
+# --- GROMACS ---------------------------------------------------------------
+# El gmx debe poder leer los .tpr de la producción (p. ej. GROMACS 2026 para .tpr de 2026).
+gmx: gmx                        # o gmx_mpi, o la ruta completa
+gmx_prefix: ""                  # p. ej. "module load gromacs/2024.4 &&"
+
+# --- GBSA ------------------------------------------------------------------
+# Ruta al ejecutable de gmx_MMPBSA (entorno envs/gmx_mmpbsa.yml), o "gmx_MMPBSA" si está en el PATH.
+gmx_mmpbsa: /ruta/a/miniforge3/envs/gmx_mmpbsa/bin/gmx_MMPBSA
+
+# Para una prueba rápida, reduce la ventana de GBSA (config.yaml usa 50 ns).
+# Quita esta línea para la corrida final.
+# gbsa_last_ns: 1
+
+# --- Otros overrides habituales --------------------------------------------
+# analyses: [kink_tilt, helicity, rmsf, contacts, insertion]   # o "all"
+# equil_ns: 100
+# n_segments: 10
+# segment_ns: 50

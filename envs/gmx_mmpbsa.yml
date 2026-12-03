@@ -1,0 +1,19 @@
+# Entorno solo para la regla gbsa (gmx_MMPBSA 1.7.x: AmberTools >=24.8,<27; GROMACS >=2022,<2027).
+# GROMACS NO va aquí: gmx_MMPBSA usa el 'gmx' del PATH (módulo del clúster o tu instalación),
+# que debe poder leer los .tpr de la producción.
+#   mamba env create -f envs/gmx_mmpbsa.yml      (o: snakemake --sdm conda)
+name: gmx_mmpbsa
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - ambertools>=24.8,<27
+  - mpi4py>=4.0.1,<5
+  - openmpi
+  - numpy<2
+  - pandas>=2.2,<3
+  - scipy
+  - mdanalysis>=2.11          # para scripts/gbsa.py (prepare/parse) cuando se usa --sdm conda
+  - pip
+  - pip:
+      - gmx_MMPBSA>=1.7.1,<1.8

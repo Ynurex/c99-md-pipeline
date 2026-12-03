@@ -1,0 +1,7 @@
+system,replica,path,ligand,tpr,xtc_glob,ndx,top,gro,first_resid
+C99_apo,1,c99/r1,,,,,,,
+C99_apo,2,c99/r2,,,,,,,
+C99_apo,3,c99/r3,,,,,,,
+C99_LIG,1,c99_lig/r1,LIG,step7_1.tpr,step7_*.xtc,index.ndx,topol.top,step7_1.gro,
+C99_LIG,2,c99_lig/r2,LIG,,,,,,
+C99_LIG,3,c99_lig/r3,LIG,,,,,,

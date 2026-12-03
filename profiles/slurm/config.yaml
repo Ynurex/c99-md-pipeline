@@ -1,0 +1,42 @@
+# Perfil Slurm (producción):  snakemake --profile profiles/slurm [-n]
+# Requiere: snakemake >= 8 y snakemake-executor-plugin-slurm en el entorno que lanza el pipeline.
+# Lánzalo desde el nodo de login (o dentro de tmux/screen); Snakemake envía un job por regla.
+executor: slurm
+jobs: 50                     # jobs simultáneos en la cola
+latency-wait: 60             # espera a que los archivos aparezcan en el sistema de archivos compartido
+printshellcmds: true
+keep-going: true
+rerun-incomplete: true
+
+default-resources:
+  slurm_account: "MI_CUENTA"        # <-- LLENAR: cuenta/proyecto de Slurm (sacctmgr show assoc user=$USER)
+  slurm_partition: "MI_PARTICION"   # <-- LLENAR: partición (sinfo)
+  runtime: 120                      # minutos
+  mem_mb: 4000
+
+# Recursos de las reglas caras
+set-resources:
+  prep:
+    runtime: 240
+    mem_mb: 8000
+  cluster:
+    runtime: 480
+    mem_mb: 16000
+  insertion:
+    runtime: 480
+    mem_mb: 8000
+  gbsa:
+    runtime: 2880
+    mem_mb: 32000
+    cpus_per_task: 16
+
+set-threads:
+  gbsa: 16                          # procesos MPI de gmx_MMPBSA
+
+# Módulo de GROMACS (se ejecuta al inicio de cada regla). LLENAR con el de tu clúster:
+config:
+  - "gmx_prefix=module load gromacs/2024.4 &&"
+  - "gmx=gmx"                       # o gmx_mpi
+
+# Descomenta para que Snakemake cree los entornos de envs/ en el clúster:
+# software-deployment-method: conda

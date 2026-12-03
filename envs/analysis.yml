@@ -1,0 +1,15 @@
+# Entorno para todas las reglas salvo gbsa.
+# MDAnalysis >= 2.11 es necesario para leer .tpr de GROMACS 2026 (tpx 138); con .tpr
+# de GROMACS <= 2025 basta >= 2.8 (MDAnalysis.analysis.dssp).
+#   mamba env create -f envs/analysis.yml
+# Para lanzar el pipeline, en el mismo entorno:
+#   mamba install -n c99_analysis -c conda-forge -c bioconda "snakemake>=8" snakemake-executor-plugin-slurm
+name: c99_analysis
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - mdanalysis>=2.11
+  - numpy
+  - pandas
+  - scipy

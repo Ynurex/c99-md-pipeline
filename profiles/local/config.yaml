@@ -1,0 +1,7 @@
+# Perfil local (pruebas):  snakemake --profile profiles/local [-n]
+cores: 8                     # núcleos de la máquina
+printshellcmds: true
+keep-going: true             # si una réplica falla, sigue con las demás
+rerun-incomplete: true
+# Descomenta para que Snakemake cree los entornos de envs/ (por defecto se usa el entorno activo):
+# software-deployment-method: conda
