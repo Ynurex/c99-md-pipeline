@@ -19,3 +19,6 @@ __pycache__/
 *.tpr
 *.edr
 *.cpt
+
+# Copias de seguridad locales (scripts y resultados anteriores)
+/backups/

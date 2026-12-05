@@ -11,8 +11,9 @@ aggregate.py — agregación genérica de las tablas por réplica.
                   * series de tiempo (--keys time_ns ...): verifica que las réplicas compartan
                     la rejilla de tiempos; si no, avisa y las interpola a la rejilla de la
                     primera dentro del intervalo común (recorta lo que sobra).
-                Columnas numéricas -> <col>_mean, <col>_sd (ddof=1) y n_replicas.
-                Se ignoran las columnas que terminan en _sd (SD temporal dentro de cada réplica).
+                Columnas numéricas -> <col>_mean, <col>_sd (ddof=1), <col>_sem (sd/√n) y n_replicas.
+                Se ignoran las columnas que terminan en _sd/_sem/_sem_block (error temporal dentro
+                de cada réplica).
                 Columnas de texto que no son clave -> valores únicos unidos con '|'.
   concat        concatena CSVs (formato largo) en uno solo.
 
@@ -96,15 +97,17 @@ def mean_sd(a):
                 % (keys, [len(s) for s in sets]))
     df = pd.concat(dfs, ignore_index=True)
     skip = set(keys) | {"replica"}
-    num = [c for c in df.columns if c not in skip and not c.endswith("_sd")
-           and pd.api.types.is_numeric_dtype(df[c])]
-    txt = [c for c in df.columns if c not in skip and c not in num and not c.endswith("_sd")]
+    err = lambda c: c.endswith(("_sd", "_sem", "_sem_block"))
+    num = [c for c in df.columns if c not in skip and not err(c) and pd.api.types.is_numeric_dtype(df[c])]
+    txt = [c for c in df.columns if c not in skip and c not in num and not err(c)]
     g = df.groupby(keys, sort=False)
     out = g[num].agg(["mean", "std"])
     out.columns = ["%s_%s" % (c, s.replace("std", "sd")) for c, s in out.columns]
     for c in txt:
         out[c] = g[c].agg(lambda v: "|".join(sorted(set(map(str, v)))))
     out["n_replicas"] = g["replica"].nunique()
+    for c in num:
+        out[c + "_sem"] = out[c + "_sd"] / np.sqrt(out["n_replicas"])
     out = out.reset_index()
     lead = [c for c in ["system"] + [t for t in txt if t != "system"] if c in out.columns]
     out = out[lead + keys + [c for c in out.columns if c not in keys + lead]]

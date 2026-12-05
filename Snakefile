@@ -121,14 +121,14 @@ def S(w):
 # ----------------------------------------------------------------------------
 # Qué análisis aplican a cada sistema (se deduce del ligando; el usuario no lo escribe)
 # ----------------------------------------------------------------------------
-ALL = ["kink_tilt", "helicity", "rmsf", "contacts", "insertion", "gbsa", "confmap"]
+ALL = ["kink_tilt", "helicity", "rmsf", "contacts", "insertion", "gbsa", "confmap", "residence"]
 ANALYSES = ALL if config["analyses"] == "all" else list(config["analyses"])
 
 
 def applies(analysis, system):
     if analysis not in ANALYSES:
         return False
-    if analysis in ("contacts", "gbsa"):
+    if analysis in ("contacts", "gbsa", "residence"):
         return bool(LIG[system])
     if analysis == "confmap":
         return bool(config["confmap"]["enabled"])
@@ -152,7 +152,11 @@ TABLES = {
     "insertion_ligand":  ("insertion", "insertion/insertion_ligand.csv", ""),
     "gbsa":              ("gbsa", "gbsa/gbsa_by_residue.csv", "resid resname"),
     "gbsa_total":        ("gbsa", "gbsa/gbsa_total.csv", "metric"),
-    "confmap":           ("confmap", "confmap/confmap.csv", "time_ns lig_copy"),
+    "confmap":           ("confmap", "confmap/confmap.csv", "time_ns"),
+    "residence":         ("residence", "residence/residence_by_residue.csv", "prot_resid prot_resname"),
+    "residence_atoms":   ("residence", "residence/residence_atoms.csv",
+                          "prot_resid prot_resname lig_atom lig_label lig_group lig_order"),
+    "residence_ligand_map": ("residence", "residence/ligand_atoms.csv", ""),
 }
 
 
@@ -168,14 +172,22 @@ wildcard_constraints:
     system="|".join(map(re.escape, SYSTEMS)),
     rep=r"\d+",
     table="|".join(TABLES),
+    lig=r"[A-Za-z0-9]+",
+
+
+CHIMERAX = (config.get("chimerax") or "").strip()      # vacío = sin PNG de la nomenclatura del ligando
+ALL_TABLES = ([f"{OUT}/all_systems/{t}.csv" for t in TABLES
+               if TABLES[t][2] and any(table_applies(t, s) for s in SYSTEMS)]
+              + [f"{OUT}/all_systems/{t}_replicas.csv" for t in TABLES
+                 if any(table_applies(t, s) for s in SYSTEMS)])
 
 
 rule all:
     input:
-        [f"{OUT}/all_systems/{t}.csv" for t in TABLES
-         if TABLES[t][2] and any(table_applies(t, s) for s in SYSTEMS)],
-        [f"{OUT}/all_systems/{t}_replicas.csv" for t in TABLES
-         if any(table_applies(t, s) for s in SYSTEMS)],
+        ALL_TABLES,
+        [f"{OUT}/figuras/tabla_resumen_sistemas.csv"] if config.get("figures", True) else [],
+        [f"{OUT}/visualizacion_chimerax/{s}_{LIG[s]}.{ext}" for s in SYSTEMS if applies("residence", s)
+         for ext in (["defattr", "png"] if CHIMERAX else ["defattr"])],
 
 
 R = f"{OUT}/{{system}}/rep{{rep}}"
@@ -432,7 +444,8 @@ rule insertion:
 
 
 include: "rules/gbsa.smk"      # 7. GBSA (gmx_MMPBSA), solo con ligando
-include: "rules/confmap.smk"   # 8. mapa conformacional (en diseño)
+include: "rules/confmap.smk"   # 8. mapa conformacional: tilt TMD vs YMD–Gly zipper; cara vs apertura
+include: "rules/residence.smk" # 10. tiempos de residencia del ligando (por residuo y por átomo)
 
 
 # ----------------------------------------------------------------------------
@@ -460,6 +473,19 @@ rule all_systems:
     output: f"{OUT}/all_systems/{{table}}.csv"
     log: "logs/all_systems/{table}.log"
     shell: "python {SCRIPTS}/aggregate.py concat -o {output} {input} &> {log:q}"
+
+
+# ----------------------------------------------------------------------------
+# 11. figuras comparativas de TODOS los sistemas de {outdir} (scripts/figures/), al final.
+#     Leen los CSV por réplica; sistemas o análisis que falten se omiten con aviso.
+# ----------------------------------------------------------------------------
+rule figures:
+    input: ALL_TABLES
+    output: f"{OUT}/figuras/tabla_resumen_sistemas.csv"
+    params: out=f"{OUT}/figuras"
+    log: "logs/all_systems/figures.log"
+    resources: mem_mb=8000, runtime=60
+    shell: "python {SCRIPTS}/figures/make_figures.py --root {OUT} --out {params.out} &> {log:q}"
 
 
 rule all_systems_replicas:

@@ -1,0 +1,95 @@
+# Solo el mapa conformacional (confmap) de todos los sistemas:
+#   snakemake --profile profiles/local --configfile config_confmap.yaml -n
+#   snakemake --profile profiles/local --configfile config_confmap.yaml
+# ---------------------------------------------------------------------------
+# Parámetros del pipeline de análisis de MD de C99 en membrana.
+# Todos los tiempos en ns y todas las distancias en nm, salvo que se indique.
+# ---------------------------------------------------------------------------
+
+samples: test/confmap_run.csv      # una fila por réplica (ver README)
+outdir: results              # aquí se escribe todo (results/{system}/rep{rep}/...)
+
+# --- GROMACS --------------------------------------------------------------
+gmx: gmx                     # o gmx_mpi
+gmx_prefix: ""               # se ejecuta antes de cada regla, p. ej. "module load gromacs/2024.4 &&"
+
+# --- Qué análisis correr --------------------------------------------------
+# "all" o una lista: [kink_tilt, helicity, rmsf, contacts, insertion, gbsa, confmap, residence]
+#   - rmsf incluye el cluster (estructura representativa).
+#   - contacts y gbsa solo corren en sistemas con ligando (columna ligand en samples.csv).
+#   - confmap solo corre si confmap.enabled es true.
+#   - gbsa necesita gmx_MMPBSA (envs/gmx_mmpbsa.yml) y es la regla más cara.
+analyses: [confmap]
+
+# --- Tiempos ---------------------------------------------------------------
+equil_ns: 100                # se descartan los primeros 100 ns para promedios, cluster y RMSF
+n_segments: 10               # número de step7_N.xtc por réplica (se verifica)
+segment_ns: 50               # duración esperada de cada segmento (solo para verificar)
+keep_trajectories: false      # false = borra nowat/dry/prot_eq.xtc al terminar (temp())
+
+# --- Numeración y hélice TM ------------------------------------------------
+# Numeración de los residuos de la proteína en todos los CSV (y en kink_resid_range):
+#   gro -> la del .gro de CHARMM-GUI de cada réplica (step7_1.gro o step5_input.gro):
+#          primer resid del .gro, +1, +2, ... en orden de topología. prep verifica que
+#          coincida residuo a residuo con el .gro.
+#   un número -> se numera desde ese número.
+# Se puede fijar por réplica con las columnas opcionales first_resid o gro de samples.csv.
+protein_first_resid: gro
+kink_resid_range: "17-41"    # hélice analizada por c99-kink-inclinacion.py (numeración de arriba)
+kink_resid: 25               # residuo(s) bisagra; varios: "21,25"
+
+# --- Cortes ----------------------------------------------------------------
+contact_cutoff_nm: 0.6       # contactos proteína-ligando (distancia mínima entre átomos)
+water_cutoff_nm: 0.35        # aguas (oxígeno) alrededor de cada residuo
+cluster_cutoff_nm: 0.2       # gmx cluster -method gromos (RMSD de backbone)
+cluster_dt_ps: 100           # gmx cluster -dt
+stride: 1                    # paso entre frames para los análisis caros (aguas, contactos)
+
+# --- Nombres de residuos ---------------------------------------------------
+membrane_resname: POPC
+solvent_resnames: [TIP3, SOD, CLA, POT]
+water_oxygen_sel: "resname TIP3 and name OH2"   # selección MDAnalysis de los oxígenos del agua
+dssp_engine: gmx             # gmx (gmx dssp, GROMACS >= 2023) o mdanalysis (MDAnalysis.analysis.dssp)
+
+# --- GBSA (gmx_MMPBSA) -----------------------------------------------------
+gbsa_last_ns: 50             # se usan los últimos 50 ns
+gbsa_stride: 10              # 1 de cada N frames de esa ventana
+salt_M: 0.15                 # saltcon (M) en &gb
+temperature_K: 310.15        # temperature (K) en &general
+# El resto (igb, radios...): los por defecto de `gmx_MMPBSA --create_input gb decomp`;
+# los valores usados quedan en results/.../gbsa/mmpbsa.in
+gbsa_membrane: true          # true: receptor = proteína + POPC explícitos; false: solo proteína (ver README)
+gbsa_ligand_copy: most_contacts   # con varias copias: most_contacts (la de más contactos) o un número de copia (1, 2, ...)
+gmx_mmpbsa: /home/gpu-simq/miniforge3/envs/gmx_mmpbsa/bin/gmx_MMPBSA   # ejecutable (o gmx_MMPBSA si está en el PATH)
+
+# --- Mapa conformacional: tilt de la TMD vs ángulo YMD–Gly zipper ---------
+# Regiones en numeración Aβ de C99 (D1 = Asp1 de Aβ). En cada réplica el script alinea la
+# secuencia de la proteína con C99 para pasar a la numeración de la estructura (en estos
+# constructos resid = Aβ - 12: GLN3 = Q15, GLY17/21/25 = G29/G33/G37); avisa si algún
+# residuo de zipper_gly no es GLY. Con numbering: resid, los números son los de los CSV.
+confmap:
+  enabled: true
+  numbering: abeta             # abeta | resid
+  ymd: "16-24"                 # yuxtamembrana: K16-V24 (hélice N-terminal; helicidad > 0.8 con ligando)
+  zipper_gly: [29, 33, 37]     # GxxxGxxxG; el eje se ajusta de la primera a la última (G29-G37)
+  tmd: "29-52"                 # transmembrana: G29-L52 (hélice continua; L52 helicidad > 0.8)
+  hinge_vertex: "29-32"        # vértice de la bisagra YMD–TMD (primera vuelta de la TMD); vacío = 4 primeros de tmd
+  axis_method: origins         # origins (orígenes HELANAL, como kink_tilt) | ca (SVD de los Cα)
+  dt_ns: 0.1                   # mismo paso en todos los sistemas (los hay a 10 y a 100 ps)
+  p_sel: "name P"              # átomos de la membrana para la normal
+
+# --- Tiempos de residencia del ligando (solo sistemas con ligando) --------
+# Contacto = algún átomo del residuo a <= contact_cutoff_nm de algún átomo del ligando.
+# Evento = frames seguidos en contacto (huecos <= gap_ns se puentean), en equil_ns-fin.
+residence:
+  dt_ns: 0.1                   # mismo paso en todos los sistemas (la duración depende de la resolución)
+  gap_ns: 0.2                  # huecos de hasta 2 frames no cortan un evento
+  min_events: 10               # mínimo de eventos para ajustar tau (supervivencia exponencial)
+
+# --- Figuras comparativas (scripts/figures/) ------------------------------
+# Al final del pipeline se generan en {outdir}/figuras con TODOS los sistemas de {outdir}
+# (lee los CSV por réplica, no all_systems/, así que no depende de qué sistemas corrió este run).
+figures: true
+
+# --- ChimeraX (opcional): PNG de la nomenclatura del ligando en {outdir}/visualizacion_chimerax
+chimerax: chimerax             # ejecutable (ruta o nombre en el PATH); vacío = sin PNG

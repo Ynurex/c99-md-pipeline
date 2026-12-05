@@ -7,7 +7,7 @@ sistemas en tablas largas listas para graficar por fuera.
 
 **Análisis incluidos:** kink y tilt de la hélice TM, helicidad (DSSP), cluster + RMSF,
 contactos proteína–ligando, inserción en la membrana (z, profundidad y aguas por residuo),
-energía de unión por GBSA (gmx_MMPBSA) y un mapa conformacional (en diseño).
+energía de unión por GBSA (gmx_MMPBSA) y un mapa conformacional (tilt de la TMD vs ángulo YMD–Gly zipper).
 
 ```
 Snakefile           reglas (cada una llama a un script de scripts/)
@@ -101,7 +101,10 @@ Lo principal (todo está comentado en el archivo):
 
 | clave | qué es |
 |---|---|
-| `analyses` | `all` o una lista: `kink_tilt, helicity, rmsf, contacts, insertion, gbsa, confmap` |
+| `analyses` | `all` o una lista: `kink_tilt, helicity, rmsf, contacts, insertion, gbsa, confmap, residence` |
+| `residence` | `dt_ns` (0.1), `gap_ns` (0.2: huecos que no cortan un evento), `min_events` (10, para ajustar τ) |
+| `chimerax` | ejecutable de ChimeraX para el PNG de la nomenclatura del ligando (vacío = sin PNG) |
+| `figures` | `true`: al final se generan las figuras comparativas en `{outdir}/figuras` (regla `figures`) |
 | `equil_ns` | se descarta para promedios, cluster y RMSF (las series de tiempo guardan 0–fin) |
 | `n_segments`, `segment_ns` | se verifican: número de `.xtc` y duración esperada |
 | `protein_first_resid` | `gro` (por defecto): numeración del `.gro` de CHARMM-GUI de cada réplica; o un número |
@@ -144,8 +147,11 @@ Quita `slurm_account`, `slurm_partition` y `cpus_per_task`. `set-resources` y `s
 | `cluster`, `rmsf` | prot_eq | `gmx cluster` gromos (ajuste `Backbone`, salida `Protein`) y RMSF de Cα alineando sobre la representativa |
 | `insertion` | segmentos originales | z y aguas por residuo y por copia de ligando |
 | `gbsa` | nowat | gmx_MMPBSA, GB con la entrada por defecto (`--create_input gb decomp`) y descomposición por residuo |
-| `confmap` | nowat | en diseño, desactivado |
-| `aggregate` | CSV por réplica | verifica las réplicas y calcula media ± SD, y la tabla de todos los sistemas |
+| `confmap` | segmentos originales + `full.ndx` | tilt de la TMD respecto a la normal y ángulo entre los ejes de la YMD y del Gly zipper, por frame (cada `dt_ns`); distancia mínima del ligando a la YMD y al zipper. Solo este análisis: `--configfile config_confmap.yaml` |
+| `residence` | segmentos originales + `full.ndx` | tiempos de residencia del ligando por residuo y por residuo × átomo pesado del ligando (solo con ligando). Átomos etiquetados con nomenclatura IUPAC de tetrapirroles (verteporfina) o de esteroides (colesterol), `scripts/ligand_nomenclature.py`. Solo este análisis: `--configfile config_residencia.yaml` |
+| `chimerax_nomenclature` | `.tpr` de la primera réplica | una vez por sistema con ligando: en `{outdir}/visualizacion_chimerax/` escribe `{sistema}_{lig}.pdb` (una copia), `.defattr` (atributo `lig_group`), `_etiquetas.defattr` (`lig_label`), `_grupo_id.defattr` (`lig_group_id`), `_nomenclatura.csv`, `.cxc` (en ChimeraX: `open {sistema}_{lig}.cxc` colorea por grupo y rotula los átomos) y, si `chimerax:` del config apunta al ejecutable, `.png` (render sin ventana en orientación de libro, con leyenda; `_render.cxc` lo repite). ChimeraX lee un atributo por archivo `.defattr`; las especificaciones no llevan modelo, así que también se pueden abrir sobre una estructura del sistema completo (`open X.defattr`) |
+| `aggregate` | CSV por réplica | verifica las réplicas y calcula media, SD y error estándar (SD/√n), y la tabla de todos los sistemas |
+| `figures` | CSV por réplica de todo `{outdir}` | `scripts/figures/make_figures.py` (+ `confmap_figures.py`): todas las figuras comparativas en `{outdir}/figuras` |
 
 ## Salidas
 
@@ -176,13 +182,19 @@ columnas `*_sd` por réplica (SD temporal dentro de la réplica) no se promedian
 | `contacts_scalars` | `metric (frac_frames_any_contact, contact_time_ns, n_frames), value` | `metric` |
 | `insertion` (`insertion_by_residue.csv`) | `resid, resname, leaflet, frac_upper, z_to_midplane_nm(_sd), dist_to_P_plane_nm(_sd), rel_depth(_sd), n_waters(_sd)` | `resid` |
 | `insertion_ligand` | lo mismo con `lig_copy, lig_resname` | solo se concatena |
-| `gbsa` (`gbsa_by_residue.csv`) | `resid, resname, dG_kcal_mol, dG_kcal_mol_sd` | `resid` |
-| `gbsa_total` | `metric (dG_total_kcal_mol = suma de residuos de proteína de gbsa_by_residue; dG_complex_kcal_mol = complejo completo), value, value_sd, n_frames, lig_copy` | `metric` |
-| `confmap` | `time_ns, lig_copy, phi_deg, psi_deg, dist_phi_region_lig_nm, dist_psi_region_lig_nm` | `time_ns, lig_copy` |
+| `gbsa` (`gbsa_by_residue.csv`) | `resid, resname, dG_kcal_mol, dG_kcal_mol_sd, dG_kcal_mol_sem, dG_kcal_mol_sem_block` (SEM y SEM por bloques de gmx_MMPBSA) | `resid` |
+| `gbsa_total` | `metric (dG_total_kcal_mol = suma de residuos de proteína de gbsa_by_residue; dG_complex_kcal_mol = complejo completo; n_heavy_atoms_ligand; ligand_efficiency_kcal_mol_HA = −dG_total/N pesados; ligand_efficiency_complex_kcal_mol_HA), value, value_sd, value_sem, n_frames, lig_copy` | `metric` |
+| `residence` (`residence_by_residue.csv`) | `prot_resid, prot_resname, n_events, n_censored, total_time_ns, occupancy, res_time_mean_ns, res_time_median_ns, res_time_max_ns, tau_ns` | `prot_resid` |
+| `residence_atoms` | `prot_resid, prot_resname, lig_atom, lig_label, lig_group, lig_order, n_events, n_censored, total_time_ns, res_time_mean_ns, res_time_max_ns, occupancy` (todos los pares residuo × átomo pesado) | `prot_resid … lig_order` |
+| `residence_ligand_map` (`ligand_atoms.csv`) | nombre de cada átomo del ligando → `label` (p. ej. C13³, N21), `group` (anillo A, sust. C, meso…) | solo se concatena |
+| `confmap` | `time_ns, tmd_tilt_deg, ymd_zipper_angle_deg, ymd_tilt_deg, zipper_tilt_deg, ymd_tmd_angle_deg, ymd_linearity, hinge_angle_deg, ymd_face_azimuth_deg` (+ con ligando: `dist_ymd_lig_nm, dist_ymd_lig_copy, dist_zipper_lig_nm, dist_zipper_lig_copy`) | `time_ns` |
 
 Unidades: nm, grados, ns y kcal/mol. Los residuos llevan la numeración del `.gro` (o `protein_first_resid` + índice si se fija un número), igual en todos los análisis.
 
 ## Decisiones y limitaciones
+
+- **Tiempos de residencia** (`residence`): contacto = algún átomo del residuo a ≤ `contact_cutoff_nm` de una copia del ligando (como `contacts`); evento = frames seguidos en contacto, puenteando huecos ≤ `gap_ns`; cada `dt_ns` (igual en todos los sistemas, porque la duración depende de la resolución) en `equil_ns`–fin. Residencia = media de las duraciones (todas las copias juntas); `tau_ns` = ajuste exponencial de la función de supervivencia. Los eventos que tocan el inicio o el final de la ventana (`n_censored`) solo dan un mínimo: si un ligando no se despega en toda la ventana, su residencia es "≥ ventana". En el mapa por átomo, cada átomo pesado incluye sus H; la nomenclatura de tetrapirroles se deduce del grafo de enlaces (anillo A = el del ciclohexadieno fusionado de la benzoporfirina; B = vecino con metilo + vinilo; D = vecino con propionato), y los sustituyentes llevan el localizador del carbono del núcleo y un superíndice con la distancia en enlaces (C13¹, C13², C13³…).
+- **Eficiencia de ligando** (`gbsa_total`): −ΔG / número de átomos pesados de la copia del ligando, para comparar ligandos de distinto tamaño (verteporfina 53, colesterol 28). En las figuras de GBSA el error es el error estándar entre réplicas (SD/√n); con una sola réplica, el SEM por bloques de gmx_MMPBSA.
 
 - **Centrado PBC.** Cada segmento se procesa con `-pbc mol -center` sobre `Protein` usando el sistema completo, y se quita el solvente en el mismo paso. Centrar en la proteína deja al complejo proteína–ligando en la misma imagen periódica, que es lo que necesita GBSA, y hace legibles los `.gro`. Si la bicapa queda partida en z, `prep` avisa. `kink_tilt`, `insertion` y `confmap` la reconstruyen igual (`circular_recenter_z`, imagen mínima).
 - **Aguas sin trayectoria con agua.** `insertion` lee los segmentos originales con `stride` y reproduce los tiempos de `trjcat -settime` (0, c, c…). No escribe ningún `.xtc` con agua. GBSA usa `nowat` (solvente implícito).
@@ -205,11 +217,14 @@ Unidades: nm, grados, ns y kcal/mol. Los residuos llevan la numeración del `.gr
   - Con `threads > 1` se usa `mpirun --oversubscribe` del entorno de gmx_MMPBSA. Slurm da 1 tarea con `cpus_per_task` CPUs.
   - Costo medido: 10 frames de un complejo con 41 residuos + 72 POPC tardan ~2 min con 4 procesos. Escala ~N² con el número de átomos del receptor, así que 200 POPC son unas 9 veces más por frame.
   - Queda el aviso de gmx_MMPBSA "CHARMM + radios de Amber": es una parametrización cruzada, otra razón para leer los ΔG de forma comparativa.
-- **Mapa conformacional (en diseño, `enabled: false`).** Para cada región ("phi" y "psi") se define, en `config.yaml`:
-  - `phi_region`: rango de residuos, p. ej. `"17-24"`. Sin diedro, el ángulo es el del eje de la región (SVD de sus Cα) respecto a la normal de la membrana, en 0–180°.
-  - `phi_dihedral`: 4 selecciones de MDAnalysis evaluadas dentro de la proteína y en su numeración. El ángulo es el pseudo-diedro entre sus centros de masa, en −180–180°.
-  - Las distancias son mínimas entre la región (o las 4 selecciones) y cada copia de ligando.
-  - Ojo: el pseudo-diedro es circular, y la media ± SD por tiempo de `aggregate` no lo trata como tal cerca de ±180°.
+- **Mapa conformacional** (`confmap`, `scripts/confmap.py`). Sustituye a la versión de pseudo-diedros phi/psi (copia en `backups/confmap_v1_pseudodiedros_2026-12-04/`).
+  - Regiones en `config.yaml` → `confmap:` (`ymd`, `zipper_gly`, `tmd`). Con `numbering: abeta` se escriben en numeración Aβ de C99 y el script calcula el desfase en cada réplica alineando la secuencia con C99 (sin huecos, identidad ≥ 80 %). Así vale para constructos con otro inicio, etiquetas GS o mutaciones. En estos sistemas resid = Aβ − 12 (G29/G33/G37 = GLY17/21/25). Si un residuo de `zipper_gly` no es GLY, avisa y sigue.
+  - Ejes: `helix_axis` de `c99-kink-inclinacion.py` (orígenes HELANAL por defecto), orientados N→C. El tilt de la TMD está plegado a 0–90°, así que no depende de hacia dónde se construyó la hélice. El ángulo YMD–zipper va de 0 a 180° (0 = misma dirección).
+  - `ymd_linearity` (s2/s1 del ajuste): si la YMD no es hélice (p. ej. en el apo, linealidad mediana ≈ 0.3 frente a ≈ 0.03), su "eje" es la dirección principal de un coil y el ángulo hay que leerlo con cuidado.
+  - `hinge_angle_deg` (bisagra YMD–TMD, figura 22): ángulo entre dos vectores que nacen en el inicio de la TMD (vértice = centroide de los Cα de `hinge_vertex`, por defecto Aβ 29–32): el eje de la TMD (N→C) y el vector al centroide de la YMD. 180° = extendida, 90° = en L, < 90° = cerrada sobre la TMD. Usa el centroide de la YMD, así que es válido aunque la YMD no sea hélice.
+  - `ymd_face_azimuth_deg`: cara del zipper hacia la que está la YMD (giro alrededor del eje G29–G37; 0° = lado de las glicinas, ±180° = lado opuesto).
+  - Lee los segmentos originales como `insertion`, así que no necesita `nowat.xtc` (que se borra con `keep_trajectories: false`).
+  - La agregación entre réplicas por tiempo es poco útil para ángulos; las figuras usan las tablas por réplica (`results/figuras/confmap_figures.py`).
 - **Notebooks de referencia** (`scripts/*.ipynb`). Se tomaron las ideas y se cambió lo siguiente:
   - Los notebooks recortaban por número de frame (`[10000:160000]`); aquí se usa el tiempo.
   - Calculaban la inserción relativa con posiciones z ya promediadas en el tiempo; aquí se calcula frame a frame contra el plano medio. Su `rel_depth` se conserva como columna.

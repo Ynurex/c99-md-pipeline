@@ -18,12 +18,20 @@ gbsa.py — prepara y resume un cálculo MM/GBSA con gmx_MMPBSA (descomposición
            o la que indique --ligand-copy N. Las demás copias quedan fuera del cálculo.
   parse    lee FINAL_DECOMP_MMPBSA.dat (CSV, sección Delta), FINAL_DECOMP_MMPBSA.csv (-deo,
            por frame) y FINAL_RESULTS_MMPBSA.csv (-eo, 'Delta Energy Terms') y escribe:
-             -o       resid, resname, dG_kcal_mol, dG_kcal_mol_sd   (solo residuos de proteína)
-             --total  metric, value, value_sd, n_frames:
+             -o       resid, resname, dG_kcal_mol, dG_kcal_mol_sd, dG_kcal_mol_sem,
+                      dG_kcal_mol_sem_block (solo residuos de proteína). SEM = SD/√n_frames de
+                      gmx_MMPBSA; SEM por bloques = la de gmx_MMPBSA que tiene en cuenta la
+                      correlación entre frames (más honesta con frames correlacionados).
+             --total  metric, value, value_sd, value_sem, n_frames:
                         dG_total_kcal_mol    suma de los residuos de proteína de -o, frame a
                                              frame (media y SD de esa suma)
                         dG_complex_kcal_mol  dG del complejo completo (proteína + membrana +
                                              ligando), columna TOTAL de 'Delta Energy Terms'
+                        n_heavy_atoms_ligand átomos pesados de la copia del ligando
+                                             (_GMXMMPBSA_ligand.pdb)
+                        ligand_efficiency_kcal_mol_HA          −dG_total / N_pesados
+                        ligand_efficiency_complex_kcal_mol_HA  −dG_complex / N_pesados
+                      (eficiencia de ligando: compara ligandos de distinto tamaño; mayor = mejor)
 
 Ejemplo (lo hace la regla gbsa):
   mkdir -p gbsa && (cd gbsa && gmx_MMPBSA --create_input gb decomp)
@@ -174,7 +182,8 @@ def read_decomp(path):
         if r and r[0].strip().lower().startswith("delta"):
             in_delta = True
         elif in_delta and r and re.match(r"^[RL]:", r[0]):
-            rows.append((r[0], float(r[36]), float(r[38])))       # TOTAL: Avg. (36), SD (38)
+            # TOTAL: Avg. (36), SD(Prop.) (37), SD (38), SEM(Prop.) (39), SEM (40), Block SD (41), Block SEM (42)
+            rows.append((r[0], float(r[36]), float(r[38]), float(r[40]), float(r[42])))
         elif in_delta and rows and not any(x.strip() for x in r):
             break
     if not rows:
@@ -218,6 +227,18 @@ def read_decomp_frames(path, keep):
     return np.array(list(per_frame.values()))
 
 
+def heavy_atoms(pdb):
+    """Átomos pesados del ligando en el .pdb que escribe gmx_MMPBSA (una copia)."""
+    n = 0
+    for line in open(pdb):
+        if line.startswith(("ATOM", "HETATM")):
+            el = line[76:78].strip() or line[12:16].strip().lstrip("0123456789")[:1]
+            n += el.upper() != "H"
+    if n == 0:
+        die("No encontré átomos en %s." % pdb)
+    return n
+
+
 def parse(a):
     nfo = json.load(open(a.info))
     setup = json.load(open(os.path.join(a.workdir, "gbsa_setup.json")))
@@ -231,7 +252,9 @@ def parse(a):
     if names != nfo["protein_sequence"].split():
         warn("Los nombres de residuo de gmx_MMPBSA no coinciden exactamente con la secuencia del .tpr.")
     df = pd.DataFrame({"resid": nfo["first_resid"] + np.arange(len(prot_rows)), "resname": names,
-                       "dG_kcal_mol": [r[1] for r in prot_rows], "dG_kcal_mol_sd": [r[2] for r in prot_rows]})
+                       "dG_kcal_mol": [r[1] for r in prot_rows], "dG_kcal_mol_sd": [r[2] for r in prot_rows],
+                       "dG_kcal_mol_sem": [r[3] for r in prot_rows],
+                       "dG_kcal_mol_sem_block": [r[4] for r in prot_rows]})
     common.write_csv(common.tag(df, a), a.output, a, {"gbsa_setup": setup})
     # dG total = suma de los residuos de proteína (los mismos de gbsa_by_residue.csv), frame a frame
     prot = read_decomp_frames(os.path.join(a.workdir, "FINAL_DECOMP_MMPBSA.csv"), [r[0] for r in prot_rows])
@@ -240,12 +263,20 @@ def parse(a):
              % (prot.mean(), df["dG_kcal_mol"].sum()))
     # dG del complejo completo (proteína + membrana + ligando), solo como referencia
     cplx = read_total(os.path.join(a.workdir, "FINAL_RESULTS_MMPBSA.csv"))
-    sc = pd.DataFrame({"metric": ["dG_total_kcal_mol", "dG_complex_kcal_mol"],
-                       "value": [prot.mean(), cplx.mean()], "value_sd": [prot.std(), cplx.std()],
-                       "n_frames": [len(prot), len(cplx)], "lig_copy": [setup["ligand_copy"]] * 2})
+    nha = heavy_atoms(os.path.join(a.workdir, "_GMXMMPBSA_ligand.pdb"))
+    sem = lambda v: v.std() / np.sqrt(len(v))
+    sc = pd.DataFrame({
+        "metric": ["dG_total_kcal_mol", "dG_complex_kcal_mol", "n_heavy_atoms_ligand",
+                   "ligand_efficiency_kcal_mol_HA", "ligand_efficiency_complex_kcal_mol_HA"],
+        "value": [prot.mean(), cplx.mean(), nha, -prot.mean() / nha, -cplx.mean() / nha],
+        "value_sd": [prot.std(), cplx.std(), 0.0, prot.std() / nha, cplx.std() / nha],
+        "value_sem": [sem(prot), sem(cplx), 0.0, sem(prot) / nha, sem(cplx) / nha],
+        "n_frames": [len(prot), len(cplx), 0, len(prot), len(cplx)],
+        "lig_copy": [setup["ligand_copy"]] * 5})
     common.write_csv(common.tag(sc, a), a.total, a, {"gbsa_setup": setup})
     info("dG total (suma de %d residuos de proteína) = %.2f +- %.2f kcal/mol (%d frames); "
-         "dG complejo = %.2f +- %.2f." % (len(prot_rows), prot.mean(), prot.std(), len(prot), cplx.mean(), cplx.std()))
+         "dG complejo = %.2f +- %.2f; %d átomos pesados -> LE = %.4f kcal/mol/HA."
+         % (len(prot_rows), prot.mean(), prot.std(), len(prot), cplx.mean(), cplx.std(), nha, -prot.mean() / nha))
 
 
 def main():
