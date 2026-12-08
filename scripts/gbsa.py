@@ -14,8 +14,13 @@ gbsa.py — prepara y resume un cálculo MM/GBSA con gmx_MMPBSA (descomposición
                               print_res="all" (todos los residuos, iguales en todas las
                               réplicas). Debe existir en --workdir antes de prepare.
              gbsa_setup.json  copia elegida y por qué
-           Con varias copias se usa la que tiene más frames de contacto (contacts_pairs.csv)
-           o la que indique --ligand-copy N. Las demás copias quedan fuera del cálculo.
+           Con varias copias se usa la que está en contacto con la proteína (algún átomo a
+           <= --contact-cutoff-nm) en más frames DE LA VENTANA DEL GBSA (los mismos frames que
+           analiza gmx_MMPBSA: últimos --last-ns ns cada --stride), leídos de nowat.xtc
+           (--xtc; por defecto el .xtc junto a --tpr). Así la copia elegida está unida
+           justo en los frames que se calculan (antes se elegía con contacts_pairs.csv, que
+           cuenta toda la ventana de análisis y podía elegir una copia que ya se había ido).
+           --ligand-copy N fija la copia. Las demás copias quedan fuera del cálculo.
   parse    lee FINAL_DECOMP_MMPBSA.dat (CSV, sección Delta), FINAL_DECOMP_MMPBSA.csv (-deo,
            por frame) y FINAL_RESULTS_MMPBSA.csv (-eo, 'Delta Energy Terms') y escribe:
              -o       resid, resname, dG_kcal_mol, dG_kcal_mol_sd, dG_kcal_mol_sem,
@@ -127,6 +132,32 @@ def read_input(path):
     return out
 
 
+def window_contacts(a, prot, lig, copy_of, ncop, start, n):
+    """Frames de la ventana del GBSA (start..n, 1-based, cada --stride) en que cada copia del
+    ligando tiene algún átomo a <= --contact-cutoff-nm de algún átomo de la proteína."""
+    from MDAnalysis.lib.distances import capped_distance
+    xtc = a.xtc or re.sub(r"\.tpr$", ".xtc", a.tpr)
+    if not os.path.isfile(xtc):
+        die("No existe %s (trayectoria para elegir la copia del ligando)." % xtc)
+    u = common.load_universe(a.tpr, [xtc])
+    nt = u.trajectory.n_frames
+    if nt != n:
+        warn("%s tiene %d frames y system_info.json dice %d; se usa la misma numeración de frames que "
+             "gmx_MMPBSA (startframe/endframe)." % (xtc, nt, n))
+    P, L = u.atoms[prot.ix], u.atoms[lig.ix]
+    counts = np.zeros(ncop, int)
+    nf = 0
+    for ts in u.trajectory[start - 1:min(n, nt):a.stride]:
+        pairs = capped_distance(P.positions, L.positions, a.contact_cutoff_nm * 10.0, box=ts.dimensions,
+                                return_distances=False)
+        if len(pairs):
+            counts[np.unique(copy_of[pairs[:, 1]])] += 1
+        nf += 1
+    info("Contactos por copia en la ventana del GBSA (%d frames): %s"
+         % (nf, {i + 1: int(v) for i, v in enumerate(counts) if v}))
+    return counts
+
+
 def prepare(a):
     os.makedirs(a.workdir, exist_ok=True)
     nfo = json.load(open(a.info))
@@ -138,14 +169,29 @@ def prepare(a):
         die("Sin proteína o sin ligando %s en %s." % (a.ligand, a.tpr))
     copy_of = common.copy_index(lig)
     ncop = copy_of.max() + 1
-    if a.ligand_copy == "most_contacts":
-        c = pd.read_csv(a.contacts) if a.contacts and os.path.getsize(a.contacts) else pd.DataFrame()
-        if c.empty:
-            chosen, why = 1, "sin contactos registrados; se usa la copia 1"
+    n, dt = nfo["n_frames"], nfo["dt_ps"]
+    n_last = int(round(a.last_ns * 1000.0 / dt))
+    start = max(1, n - n_last + 1)
+    window_counts = None
+    if a.ligand_copy == "most_contacts" and ncop == 1:
+        chosen, why = 1, "una sola copia"
+    elif a.ligand_copy == "most_contacts":
+        window_counts = window_contacts(a, prot, lig, copy_of, ncop, start, n)
+        if window_counts.max() == 0:
+            chosen = 1
+            why = "ninguna copia toca la proteína en la ventana del GBSA; se usa la copia 1"
             warn(why)
         else:
-            tot = c.groupby("lig_copy")["n_frames_contact"].sum()
-            chosen, why = int(tot.idxmax()), "más frames de contacto (%s)" % tot.to_dict()
+            best = np.flatnonzero(window_counts == window_counts.max()) + 1
+            chosen = int(best[0])
+            if len(best) > 1 and a.contacts and os.path.isfile(a.contacts) and os.path.getsize(a.contacts):
+                # empate: la copia con más frames de contacto en toda la ventana de análisis
+                tot = pd.read_csv(a.contacts).groupby("lig_copy")["n_frames_contact"].sum()
+                chosen = int(max(best, key=lambda c: tot.get(c, 0)))
+            why = ("más frames con contacto (<= %s nm) en la ventana del GBSA, frames %d-%d cada %d (%s)"
+                   % (a.contact_cutoff_nm, start, n, a.stride,
+                      {i + 1: int(v) for i, v in enumerate(window_counts) if v})
+                   + ("; empate entre %s, desempate por contacts_pairs.csv" % list(map(int, best)) if len(best) > 1 else ""))
     else:
         chosen, why = int(a.ligand_copy), "elegida en config (gbsa_ligand_copy)"
     if not 1 <= chosen <= ncop:
@@ -155,9 +201,6 @@ def prepare(a):
     write_ndx(os.path.join(a.workdir, "gbsa.ndx"), [("Receptor", receptor.ix), ("Ligand", ligand.ix)])
     reduced_topology(a.top, os.path.join(a.workdir, "topol_nowat.top"), set(a.solvent))
 
-    n, dt = nfo["n_frames"], nfo["dt_ps"]
-    n_last = int(round(a.last_ns * 1000.0 / dt))
-    start = max(1, n - n_last + 1)
     mmin = os.path.join(a.workdir, "mmpbsa.in")
     header = open(mmin).readline().strip() if os.path.isfile(mmin) else ""
     edit_input(mmin, {"sys_name": '"%s_rep%s"' % (nfo["system"], nfo["replica"]),
@@ -165,6 +208,9 @@ def prepare(a):
                       "saltcon": a.salt_M, "temperature": a.temp_K, "print_res": '"all"'})
     par = read_input(mmin)
     setup = {"ligand_copy": chosen, "n_copies": int(ncop), "why": why,
+             "copy_selection": "contactos en la ventana del GBSA" if window_counts is not None else a.ligand_copy,
+             "window_contact_frames": None if window_counts is None else
+             {str(i + 1): int(v) for i, v in enumerate(window_counts)},
              "receptor": "proteína + %s" % a.membrane if a.receptor_membrane == "true" else "proteína",
              "frames": [start, n, a.stride], "window_ns": [(start - 1) * dt / 1000.0, (n - 1) * dt / 1000.0],
              "mmpbsa_in_header": header, "mmpbsa_in": par}
@@ -286,7 +332,10 @@ def main():
     q.add_argument("--tpr", required=True, help="nowat.tpr")
     q.add_argument("--top", required=True, help="topol.top original de CHARMM-GUI")
     q.add_argument("--info", required=True, help="system_info.json de prep")
-    q.add_argument("--contacts", default=None, help="contacts_pairs.csv (para elegir la copia)")
+    q.add_argument("--contacts", default=None, help="contacts_pairs.csv (ya no se usa para elegir la copia)")
+    q.add_argument("--xtc", default=None, help="nowat.xtc para elegir la copia (def.: el .xtc junto a --tpr)")
+    q.add_argument("--contact-cutoff-nm", type=float, default=0.6,
+                   help="corte de contacto para elegir la copia (= contact_cutoff_nm del config)")
     q.add_argument("--ligand", required=True)
     q.add_argument("--membrane", default="POPC")
     q.add_argument("--solvent", nargs="+", default=["TIP3", "SOD", "CLA", "POT"])

@@ -182,10 +182,19 @@ ALL_TABLES = ([f"{OUT}/all_systems/{t}.csv" for t in TABLES
                  if any(table_applies(t, s) for s in SYSTEMS)])
 
 
+# Estructuras representativas: estructura experimental de cada sistema (para el ΔG de la fig. 24x)
+# y sistemas de los que se guarda el frame de máximo kink (config: representative_structures).
+REPSTRUCT = config.get("representative_structures") or {}
+EXP_PDB = {s: f for s, f in (REPSTRUCT.get("experimental") or {}).items() if s in SYSTEMS}
+EXP_ARGS = " ".join(shlex.quote(f"{s}={f}") for s, f in EXP_PDB.items())
+MAXKINK_ARGS = " ".join(s for s in (REPSTRUCT.get("max_kink") or []) if s in SYSTEMS)
+
+
 rule all:
     input:
         ALL_TABLES,
-        [f"{OUT}/figuras/tabla_resumen_sistemas.csv"] if config.get("figures", True) else [],
+        [f"{OUT}/figuras/tabla_resumen_sistemas.csv", f"{OUT}/graficas_paper/leyendas_figuras.md"] if config.get("figures", True) else [],
+        [f"{OUT}/estructuras_representativas/estructuras.csv"] if config.get("figures", True) and REPSTRUCT.get("enabled", True) else [],
         [f"{OUT}/visualizacion_chimerax/{s}_{LIG[s]}.{ext}" for s in SYSTEMS if applies("residence", s)
          for ext in (["defattr", "png"] if CHIMERAX else ["defattr"])],
 
@@ -480,12 +489,34 @@ rule all_systems:
 #     Leen los CSV por réplica; sistemas o análisis que falten se omiten con aviso.
 # ----------------------------------------------------------------------------
 rule figures:
-    input: ALL_TABLES
-    output: f"{OUT}/figuras/tabla_resumen_sistemas.csv"
-    params: out=f"{OUT}/figuras"
+    input: ALL_TABLES, list(EXP_PDB.values())
+    output:
+        table=f"{OUT}/figuras/tabla_resumen_sistemas.csv",
+        paper=f"{OUT}/graficas_paper/leyendas_figuras.md",
+        frames=f"{OUT}/estructuras_representativas/frames_seleccionados.csv",
+    params: out=f"{OUT}/figuras", paper=f"{OUT}/graficas_paper", struct=f"{OUT}/estructuras_representativas",
+            hinge=config["confmap"].get("hinge_vertex") or "29-32"
     log: "logs/all_systems/figures.log"
     resources: mem_mb=8000, runtime=60
-    shell: "python {SCRIPTS}/figures/make_figures.py --root {OUT} --out {params.out} &> {log:q}"
+    shell:
+        "(python {SCRIPTS}/figures/make_figures.py --root {OUT} --out {params.out} && "
+        "python {SCRIPTS}/figures/paper_figures.py --root {OUT} --out {params.paper} && "
+        "python {SCRIPTS}/figures/paper_figures_stats.py --root {OUT} --out {params.paper} "
+        "--structures {params.struct} --hinge-vertex {params.hinge} --exp " + EXP_ARGS + " "
+        "--max-kink " + MAXKINK_ARGS + ") &> {log:q}"
+
+
+rule representative_structures:
+    input:
+        frames=f"{OUT}/estructuras_representativas/frames_seleccionados.csv",
+        exp=list(EXP_PDB.values()),
+    output: f"{OUT}/estructuras_representativas/estructuras.csv"
+    params: outdir=f"{OUT}/estructuras_representativas", samples=config["samples"]
+    log: "logs/all_systems/representative_structures.log"
+    resources: mem_mb=6000, runtime=60
+    shell:
+        "python {SCRIPTS}/extract_structures.py --frames {input.frames} --samples {params.samples} "
+        "--n-segments " + str(NSEG) + " --outdir {params.outdir} --exp " + EXP_ARGS + " &> {log:q}"
 
 
 rule all_systems_replicas:

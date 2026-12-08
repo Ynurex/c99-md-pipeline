@@ -59,7 +59,7 @@ temperature_K: 310.15        # temperature (K) en &general
 # El resto (igb, radios...): los por defecto de `gmx_MMPBSA --create_input gb decomp`;
 # los valores usados quedan en results/.../gbsa/mmpbsa.in
 gbsa_membrane: true          # true: receptor = proteína + POPC explícitos; false: solo proteína (ver README)
-gbsa_ligand_copy: most_contacts   # con varias copias: most_contacts (la de más contactos) o un número de copia (1, 2, ...)
+gbsa_ligand_copy: most_contacts   # varias copias: most_contacts (la de más frames en contacto DENTRO de la ventana del GBSA) o un número de copia
 gmx_mmpbsa: /home/gpu-simq/miniforge3/envs/gmx_mmpbsa/bin/gmx_MMPBSA   # ejecutable (o gmx_MMPBSA si está en el PATH)
 
 # --- Mapa conformacional: tilt de la TMD vs ángulo YMD–Gly zipper ---------
@@ -80,8 +80,9 @@ confmap:
 
 # --- Tiempos de residencia del ligando (solo sistemas con ligando) --------
 # Contacto = algún átomo del residuo a <= contact_cutoff_nm de algún átomo del ligando.
-# Evento = frames seguidos en contacto (huecos <= gap_ns se puentean), en equil_ns-fin.
+# Evento = frames seguidos en contacto (huecos <= gap_ns se puentean), de start_ns al final.
 residence:
+  start_ns: 0                  # desde dónde se cuentan los eventos; 0 = toda la simulación, vacío = equil_ns
   dt_ns: 0.1                   # mismo paso en todos los sistemas (la duración depende de la resolución)
   gap_ns: 0.2                  # huecos de hasta 2 frames no cortan un evento
   min_events: 10               # mínimo de eventos para ajustar tau (supervivencia exponencial)
@@ -93,3 +94,15 @@ figures: true
 
 # --- ChimeraX (opcional): PNG de la nomenclatura del ligando en {outdir}/visualizacion_chimerax
 chimerax: chimerax             # ejecutable (ruta o nombre en el PATH); vacío = sin PNG
+
+# --- Estructuras representativas (results/estructuras_representativas) ------
+# Se extraen de las trayectorias originales: mínimo global de los mapas de energía libre
+# (figs. 16 y 24) de cada sistema, frame más cercano a la estructura experimental (fig. 24x)
+# y frame de máximo kink de los sistemas de max_kink. La estructura experimental (ya insertada
+# en la bicapa, p. ej. de CHARMM-GUI) da además la referencia ΔG = 0 de la fig. 24x.
+representative_structures:
+  enabled: true
+  experimental:                # sistema: pdb (ruta relativa a la carpeta del pipeline)
+    C99_chol: test/c99_chol/exp.pdb
+    C99_verte_dock: test/c99_verte_dock/exp.pdb
+  max_kink: [C99_verte_dock]

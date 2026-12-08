@@ -598,7 +598,9 @@ def fig_residence():
     if RES.empty:
         return
     from matplotlib.colors import LogNorm
-    win = T_END - EQ_NS
+    _j = next((ROOT / LIG_SYS[0]).glob("rep*/residence/residence_by_residue.json"), None)
+    t0 = float(json.load(open(_j)).get("parameters", {}).get("equil_ns", EQ_NS)) if _j else EQ_NS
+    win = T_END - t0
     r = common(RES, "prot_resid")
     r = r.assign(rt=r.res_time_mean_ns.where(r.n_events > 0))
     g = r.groupby(["system", "prot_resid"])
@@ -631,7 +633,7 @@ def fig_residence():
     cfg = json.load(open(next((ROOT / sys_[0]).glob("rep*/residence/residence_by_residue.json"))))
     par = cfg.get("parameters", {})
     fig.text(0.5, -0.01, f"Contacto: algún átomo del residuo a ≤ {par.get('cutoff_nm', 0.6)} nm del ligando; "
-             f"cada {cfg.get('dt_ns')} ns, {EQ_NS:.0f}–{T_END:.0f} ns; huecos ≤ {par.get('gap_ns')} ns no cortan un "
+             f"cada {cfg.get('dt_ns')} ns, {t0:.0f}–{T_END:.0f} ns; huecos ≤ {par.get('gap_ns')} ns no cortan un "
              "evento; con varias copias se juntan los eventos de todas.", ha="center", fontsize=8, color="#444")
     save(fig, "25_residencia_por_residuo")
 

@@ -5,7 +5,7 @@ from snakemake.exceptions import WorkflowError
 #     Mismo criterio de contacto que contacts (contact_cutoff_nm); lee los segmentos
 #     originales (como insertion y confmap), así que no necesita dry.xtc.
 # ----------------------------------------------------------------------------
-RESIDENCE_KEYS = {"dt_ns", "gap_ns", "min_events"}
+RESIDENCE_KEYS = {"dt_ns", "gap_ns", "min_events", "start_ns"}
 
 
 def residence_args(w):
@@ -13,7 +13,9 @@ def residence_args(w):
     unknown = set(c) - RESIDENCE_KEYS
     if unknown:
         raise WorkflowError(f"residence: claves desconocidas {sorted(unknown)}; válidas: {sorted(RESIDENCE_KEYS)}")
-    return (f"--dt-ns {c.get('dt_ns', 0.1)} --gap-ns {c.get('gap_ns', 0.2)} "
+    start = c.get("start_ns")
+    start = EQ if start in (None, "") else float(start)     # vacío = equil_ns, como los demás análisis
+    return (f"--equil-ns {start} --dt-ns {c.get('dt_ns', 0.1)} --gap-ns {c.get('gap_ns', 0.2)} "
             f"--min-events {c.get('min_events', 10)}")
 
 
@@ -32,7 +34,7 @@ rule residence:
         """
         python {SCRIPTS}/residence.py -s {input.tpr:q} -f {input.xtcs:q} -n {input.ndx} \
             --protein-group Protein --ligand-group Ligand --cutoff-nm {config[contact_cutoff_nm]} \
-            --equil-ns {EQ} {params.args} --first-resid {params.first} {params.common} \
+            {params.args} --first-resid {params.first} {params.common} \
             -o {output.res} --atoms {output.atoms} --ligand-map {output.lmap} &> {log:q}
         """
 

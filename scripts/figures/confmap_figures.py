@@ -134,7 +134,7 @@ def circ_median_deg(a):
 def fig_hinge(full, eq, systems, labels, colors, title_n, eq_ns, t_end, out, meta, win=50.0):
     """Apertura de la bisagra YMD–TMD por réplica en el tiempo + distribuciones + cara."""
     H, A = "hinge_angle_deg", "ymd_face_azimuth_deg"
-    ls = ["-", "--", ":", "-."]
+    ls = ["-", "--", ":", "-.", (0, (5, 1, 1, 1, 1, 1)), (0, (1, 1))]
     n = len(systems)
     fig = plt.figure(figsize=(3.4 * n + 0.6, 8.2))
     gs = fig.add_gridspec(2, n * 2, height_ratios=[1.15, 1], hspace=0.42, wspace=0.5)
@@ -152,7 +152,7 @@ def fig_hinge(full, eq, systems, labels, colors, title_n, eq_ns, t_end, out, met
             rows.append(dict(system=s, replica=r, hinge_inicio_eq=first, hinge_final=last,
                              hinge_cambio=last - first, hinge_pendiente_deg_100ns=slope,
                              face_azimut_medio=circ_median_deg(d.loc[d.time_ns >= eq_ns, A])))
-            ax.plot(t, rolling(t, y), color=colors[s], lw=1.0, ls=ls[k % 4], alpha=0.9,
+            ax.plot(t, rolling(t, y), color=colors[s], lw=1.0, ls=ls[k % len(ls)], alpha=0.9,
                     label=f"rep{r}: {first:.0f}° → {last:.0f}°")
         ax.axvspan(0, eq_ns, color="#bbbbbb", alpha=0.18, lw=0)
         for ref in (90, 180):

@@ -102,9 +102,9 @@ Lo principal (todo está comentado en el archivo):
 | clave | qué es |
 |---|---|
 | `analyses` | `all` o una lista: `kink_tilt, helicity, rmsf, contacts, insertion, gbsa, confmap, residence` |
-| `residence` | `dt_ns` (0.1), `gap_ns` (0.2: huecos que no cortan un evento), `min_events` (10, para ajustar τ) |
+| `residence` | `dt_ns` (0.1), `gap_ns` (0.2: huecos que no cortan un evento), `min_events` (10, para ajustar τ), `start_ns` (0 = toda la simulación; vacío = `equil_ns`) |
 | `chimerax` | ejecutable de ChimeraX para el PNG de la nomenclatura del ligando (vacío = sin PNG) |
-| `figures` | `true`: al final se generan las figuras comparativas en `{outdir}/figuras` (regla `figures`) |
+| `figures` | `true`: al final se generan las figuras comparativas en `{outdir}/figuras` y las figuras para el artículo en `{outdir}/graficas_paper` (regla `figures`; ver abajo) |
 | `equil_ns` | se descarta para promedios, cluster y RMSF (las series de tiempo guardan 0–fin) |
 | `n_segments`, `segment_ns` | se verifican: número de `.xtc` y duración esperada |
 | `protein_first_resid` | `gro` (por defecto): numeración del `.gro` de CHARMM-GUI de cada réplica; o un número |
@@ -211,7 +211,7 @@ Unidades: nm, grados, ns y kcal/mol. Los residuos llevan la numeración del `.gr
   - `gbsa_membrane: true` no activa nada implícito: solo pone los POPC **explícitos** dentro del receptor (receptor = proteína + POPC). Así el ligando "ve" las interacciones con los lípidos, pero el solvente implícito sigue siendo agua (ε = 80) alrededor de un parche finito de lípidos.
   - Con `false`, el receptor es solo la proteína y el ligando queda en agua implícita, lo que es peor para un ligando dentro de la bicapa.
   - Recomendación: usar `true` e interpretar los ΔG de forma comparativa (entre sistemas o residuos), no absoluta. Para valores absolutos con membrana implícita habría que usar PB con `memopt`.
-- **GBSA con varias copias.** Se usa una copia: la de más frames de contacto (`gbsa_ligand_copy: most_contacts`) o un número fijo. Las demás quedan fuera del complejo. `gbsa_setup.json` registra cuál se usó y por qué. La "ventana" es solo `gbsa_stride`; no hay partición en bloques.
+- **GBSA con varias copias.** Se usa una copia: la que toca la proteína (≤ 0.6 nm) en más frames de la propia ventana del GBSA (`gbsa_ligand_copy: most_contacts`; empates: más contactos en toda la ventana de análisis) o un número fijo. Antes se elegía con los contactos de 100–500 ns, lo que en ISO rep1 eligió una copia que ya no tocaba la proteína en los últimos 50 ns (ΔG ≈ 0). Las demás quedan fuera del complejo. `gbsa_setup.json` registra cuál se usó y por qué. La "ventana" es solo `gbsa_stride`; no hay partición en bloques.
 - **GBSA, detalles prácticos.**
   - Los `.itp` se copian a `gbsa/toppar/` quitando los espacios antes de las directivas `#`. Por ejemplo, el ` #endif` de `LIG_GMX.itp` lo acepta GROMACS pero ParmEd falla con él.
   - Con `threads > 1` se usa `mpirun --oversubscribe` del entorno de gmx_MMPBSA. Slurm da 1 tarea con `cpus_per_task` CPUs.
@@ -251,3 +251,70 @@ snakemake --profile profiles/local --configfile test/config_run.yaml
 
 Si los `.tpr` de prueba son de GROMACS 2026, el `gmx` del PATH debe ser 2026 (o usa `--config gmx=<ruta>`).
 Como referencia, una corrida de prueba con 4 réplicas cortas (GBSA incluido) tarda ~6 min en 8 núcleos.
+
+## Figuras para el artículo (`{outdir}/graficas_paper`)
+
+`scripts/figures/paper_figures.py` (lo corre la regla `figures`; también solo:
+`python scripts/figures/paper_figures.py --root results`, con `--no-titles` y `--pdf` opcionales).
+
+- Un PNG (600 dpi) por gráfica, sin figuras compuestas, en subcarpetas por análisis. El prefijo
+  numérico es el de la figura equivalente en `figuras/`.
+- Numeración de C99 (= Aβ): se obtiene alineando la secuencia de cada sistema con C99 (aquí
+  resid + 12; el tag GS de apo no se numera). Residuos rotulados en código de una letra (K16).
+- Regiones JMD (yuxtamembrana, "YMD"), TMD y Gly zipper G29xxxG33xxxG37 marcadas en las
+  gráficas por residuo; se leen de `confmap.ymd`, `confmap.tmd` y `confmap.zipper_gly`.
+- Un color, marcador y etiqueta fijos por sistema (Okabe–Ito, apta para daltonismo) y un mapa de
+  color fijo por análisis (residencia = Blues, contactos = Purples, probabilidad = YlOrBr,
+  energía libre = viridis, diferencias = PuOr). Todo está en la sección ESTILO del script;
+  `00_paleta/paleta_colores.png` muestra el esquema.
+- Texto en inglés; `leyendas_figuras.md` tiene la leyenda de cada PNG (método, ventana, n de
+  réplicas, barras de error), regenerada con los datos de cada corrida.
+- Las réplicas se detectan solas: al agregar réplicas (p. ej. de C99_ISO) basta con volver a correr.
+
+### Estadística del kink y referencia experimental (`scripts/figures/paper_figures_stats.py`)
+
+Lo corre la regla `figures` después de `paper_figures.py`; escribe en las mismas carpetas y añade
+su sección a `leyendas_figuras.md`. Con `--out OTRA_CARPETA` sirve para probar sin tocar
+`graficas_paper`.
+
+- `03_kink_tilt/04a_*_stats`, `05a_*_stats`, `05a_kink_replica_means`, `05a_kink_jsd_matrix`, y
+  por sistema `04a/05a_*_replicas_<sistema>`: la unidad independiente es la réplica (media del
+  sistema = media de las medias de réplica, IC95 con t de Student, t de Welch frente a apo con
+  corrección de Holm, EE por bloques dentro de cada réplica, distancia de Jensen–Shannon entre
+  histogramas de réplicas). **Réplica atípica**: la que difiere de las demás de su sistema más que
+  la DE del kink dentro de una réplica y con |z| > 3.29; las figuras la muestran aparte y repiten
+  la estadística sin ella (`kink_replicas_atipicas.csv`). Así se ve si un efecto lo produce una
+  sola réplica.
+- `10_mapa_conformacional/24x_*_vs_experimental_<sistema>`: como la fig. 24 (cara de la JMD
+  alrededor del Gly zipper vs apertura JMD–TMD) pero con ΔG = 0 en el bin de la estructura
+  experimental en vez del mínimo global. Los descriptores de la estructura experimental los
+  calcula `scripts/confmap_ref.py` con las mismas funciones que `confmap.py` (comprobado frame a
+  frame: `--validate TPR XTC confmap.csv`). Solo para los sistemas de
+  `representative_structures.experimental` en el config.
+
+## Estructuras representativas (`{outdir}/estructuras_representativas`)
+
+Regla `representative_structures` (`scripts/extract_structures.py`). `frames_seleccionados.csv`
+(lo escribe `paper_figures_stats.py`) dice qué frame representa cada caso, y se extrae de las
+trayectorias originales (mismo eje de tiempo continuo que confmap):
+
+| archivo | frame |
+|---|---|
+| `<sistema>_min_tilt_vs_jmd_zipper.pdb` | mínimo global de la fig. 16 |
+| `<sistema>_min_face_vs_opening.pdb` | mínimo global de las figs. 24/24x |
+| `<sistema>_closest_to_experimental.pdb` | frame más cercano a la estructura experimental en la proyección de la fig. 24x (su referencia ΔG = 0) |
+| `<sistema>_experimental.pdb` | la estructura experimental, sin agua ni iones, para superponer |
+| `<sistema>_max_kink.pdb` | frame de máximo kink (sistemas de `representative_structures.max_kink`) |
+
+Dentro del bin del mínimo se toma el frame real más cercano a su centro (distancias en anchos
+de bin; azimut periódico). Los PDB llevan proteína (entera y centrada, cadena A, **numeración de
+C99**), ligando (cadena L) y lípidos (cadena M), sin agua ni iones; los `REMARK 250` dicen réplica,
+tiempo y descriptores. `estructuras.csv` resume todo.
+
+```yaml
+representative_structures:
+  enabled: true
+  experimental: {C99_chol: test/c99_chol/exp.pdb, C99_verte_dock: test/c99_verte_dock/exp.pdb}
+  max_kink: [C99_verte_dock]
+```
+
